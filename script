@@ -1,0 +1,169 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <title>Values: Sustainability • Innovation • Equality — Present & 2075</title>
+  <script src="https://cdn.plot.ly/plotly-2.30.0.min.js"></script>
+  <style>
+    body { font-family: Arial, sans-serif; max-width: 980px; margin: 24px auto; }
+    h1 { font-size: 1.4rem; }
+    .plot-row { display:flex; gap:16px; flex-wrap:wrap; }
+    .plot { flex:1 1 460px; min-width:300px; }
+    label { display:block; margin-top:12px; }
+    input[type="email"]{ padding:8px; width:100%; box-sizing:border-box; }
+    button{ margin-top:10px; padding:10px 14px; cursor:pointer; }
+    .note{ font-size:0.9rem; color:#555; margin-top:10px; }
+  </style>
+</head>
+<body>
+  <h1>How important are these values for society?</h1>
+  <p>Place one dot on each triangle showing how society prioritises <strong>Sustainability</strong>, <strong>Innovation</strong>, and <strong>Equality</strong> today and in 2075. You must submit one response for <em>today</em> and one for <em>2075</em>. Use a valid email to prevent duplicate submissions.</p>
+
+  <label for="email">Your email (used only to prevent duplicate submissions):</label>
+  <input id="email" type="email" placeholder="name@university.edu" required />
+
+  <div class="plot-row">
+    <div class="plot">
+      <h3>Present — Today</h3>
+      <div id="plotToday" style="height:420px;"></div>
+      <button id="submitToday">Submit Today</button>
+      <div id="statusToday" class="note"></div>
+    </div>
+
+    <div class="plot">
+      <h3>Future — Year 2075</h3>
+      <div id="plot2075" style="height:420px;"></div>
+      <button id="submit2075">Submit 2075</button>
+      <div id="status2075" class="note"></div>
+    </div>
+  </div>
+
+  <p class="note">We store only: email, timestamp, a normalized triple (Sustainability, Innovation, Equality), and which plot (today/2075). Your email is used to prevent duplicate submissions and will be deleted before analysis if you request it.</p>
+
+<script>
+// --- Helpers ---
+function ternaryFromClick(clickData, plotDiv) {
+  // Plotly returns barycentric coords in ternary plots via 'a','b','c' if used as scatterternary
+  // but we will convert from click pixel -> data by using relayouted points if possible.
+  // Simpler approach: use Plotly.relayout to get axis range and compute from click x,y relative to triangle.
+  // Plotly clickData for scatterternary gives pointNumber but we handle by measuring mouse position in div.
+  const rect = plotDiv.getBoundingClientRect();
+  const relX = clickEvent.clientX - rect.left;
+  const relY = clickEvent.clientY - rect.top;
+  return null;
+}
+
+// We'll implement click placement using Plotly's click event with synthetic ternary mapping by using plotly's hoverData fallback.
+function createTernary(divId, titleText) {
+  const data = [{
+    type: 'scatterternary',
+    mode: 'markers',
+    a: [0.33], b: [0.33], c: [0.34],
+    marker: { size: 12, color: 'rgba(30,144,255,0.8)' },
+    name: 'Your response'
+  }];
+
+  const layout = {
+    ternary: {
+      sum: 1,
+      aaxis: { title: 'Sustainability' },
+      baxis: { title: 'Innovation' },
+      caxis: { title: 'Equality' }
+    },
+    showlegend: false,
+    title: titleText
+  };
+
+  Plotly.newPlot(divId, data, layout, {responsive: true});
+
+  const div = document.getElementById(divId);
+  // On click, compute barycentric from clicked point. Plotly provides event Data with 'points' containing 'a','b','c' when clicking existing points,
+  // but for clicking empty space we compute approximate barycentric coordinates using plot bounding box and triangle geometry.
+  div.addEventListener('click', function(evt) {
+    // Get mouse relative to div
+    const r = div.getBoundingClientRect();
+    const x = evt.clientX - r.left;
+    const y = evt.clientY - r.top;
+    // Map pixel x,y to ternary via barycentric conversion
+    // Triangle vertices in pixel-space (approximate) from Plotly layout:
+    // We'll compute triangle corners using plot area inside the div.
+    // For reliability across devices we estimate triangle bounds.
+    const padding = 40;
+    const W = r.width - padding*2;
+    const H = r.height - padding*2;
+    // triangle vertices (top vertex = Sustainability, bottom-left = Innovation, bottom-right = Equality)
+    const vxS = padding + W/2, vyS = padding;
+    const vxI = padding, vyI = padding + H;
+    const vxE = padding + W, vyE = padding + H;
+    // compute barycentric coords (u,v,w) for point P
+    const denom = ((vyI - vyE)*(vxS - vxE) + (vxE - vxI)*(vyS - vyE));
+    const u = ((vyI - vyE)*(x - vxE) + (vxE - vxI)*(y - vyE)) / denom; // weight for S
+    const v = ((vyE - vyS)*(x - vxE) + (vxS - vxE)*(y - vyE)) / denom; // weight for I
+    const w = 1 - u - v; // weight for E
+    // clamp and normalize
+    const arr = [Math.max(0, u), Math.max(0, v), Math.max(0, w)];
+    const s = arr[0]+arr[1]+arr[2] || 1;
+    const norm = arr.map(x => x / s);
+    // update the point in plot
+    Plotly.restyle(div, { a: [[norm[0]]], b: [[norm[1]]], c: [[norm[2]]] });
+    // store chosen triple on div element for later submit
+    div.dataset.choice = JSON.stringify({ sustainability: norm[0], innovation: norm[1], equality: norm[2] });
+  });
+}
+createTernary('plotToday', 'Present — Today');
+createTernary('plot2075', 'Future — Year 2075');
+
+// Submit handling
+const endpoint = 'https://script.google.com/macros/s/YOUR_DEPLOY_ID/exec'; // <- replace with your deployed Apps Script URL
+
+function submit(divId, label) {
+  const email = document.getElementById('email').value.trim().toLowerCase();
+  const statusEl = document.getElementById('status' + (label === 'today' ? 'Today' : '2075'));
+  if(!email || !email.includes('@')) { statusEl.textContent = 'Please enter a valid email.'; return; }
+  const div = document.getElementById(divId);
+  const choice = div.dataset.choice ? JSON.parse(div.dataset.choice) : null;
+  if(!choice) { statusEl.textContent = 'Please click on the triangle to place your dot before submitting.'; return; }
+
+  // Client-side duplicate prevention using localStorage
+  const key = 'vals_submitted_' + label;
+  if(localStorage.getItem(key + '_' + email)) {
+    statusEl.textContent = 'You have already submitted for this plot with this email.';
+    return;
+  }
+
+  // send to backend
+  const payload = {
+    email: email,
+    plot: label,
+    sustainability: choice.sustainability,
+    innovation: choice.innovation,
+    equality: choice.equality,
+    ts: new Date().toISOString()
+  };
+
+  statusEl.textContent = 'Submitting...';
+  fetch(endpoint, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(payload)
+  })
+  .then(r => r.json())
+  .then(resp => {
+    if(resp.status === 'ok') {
+      statusEl.textContent = 'Thanks — your response was recorded.';
+      localStorage.setItem(key + '_' + email, '1'); // prevent client duplicates
+    } else {
+      statusEl.textContent = 'Server error: ' + (resp.message || 'could not record response.');
+    }
+  })
+  .catch(err => {
+    console.error(err);
+    statusEl.textContent = 'Network error — please try again later.';
+  });
+}
+
+document.getElementById('submitToday').addEventListener('click', ()=> submit('plotToday','today'));
+document.getElementById('submit2075').addEventListener('click', ()=> submit('plot2075','2075'));
+</script>
+</body>
+</html>
